@@ -1,6 +1,6 @@
 /* Predict page: viewer wiring, sequence track, residue table, downloads. */
 
-import { api, cssVar, el, fmt, labelKind, rampSteps, scoreColor, state } from "/static/app.js";
+import { api, cssVar, el, fmt, labelKind, rampSteps, scoreColor, setupTitle, state } from "/static/app.js";
 import * as viewer from "/static/viewer.js";
 
 let sortKey = "p0";
@@ -60,9 +60,18 @@ function displayColor(v, kind) {
 export function init() {
   $("load-pdb").addEventListener("click", loadPdbId);
   $("pdbid").addEventListener("keydown", (e) => { if (e.key === "Enter") loadPdbId(); });
-  $("upload").addEventListener("change", loadUpload);
+  $("pdbid").addEventListener("input", () => showInputError(null));
+  $("examples").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-pdb]");
+    if (!b) return;
+    $("pdbid").value = b.dataset.pdb;
+    loadPdbId();
+  });
+  $("upload").addEventListener("change", (e) => loadUpload(e.target.files?.[0]));
+  initDropzone();
   $("run").addEventListener("click", runPrediction);
-  $("chain").addEventListener("change", () => { $("run").disabled = false; });
+  $("back-to-results").addEventListener("click", () => showWelcome(false));
+  showWelcome(true);
 
   $("setup").addEventListener("change", () => { renderLabels(); repaint(); });
   $("threshold").addEventListener("input", () => {
@@ -90,14 +99,31 @@ export function init() {
   $("gumbel-samples").addEventListener("change", scheduleRefine);
   $("score-source").addEventListener("change", repaint);
 
-  $("subtabs").addEventListener("click", (e) => {
-    const b = e.target.closest("button[data-sub]");
-    if (!b) return;
-    for (const x of $("subtabs").children) x.setAttribute("aria-selected", String(x === b));
+  const selectTab = (b) => {
+    for (const x of $("subtabs").children) {
+      x.setAttribute("aria-selected", String(x === b));
+      x.tabIndex = x === b ? 0 : -1;
+    }
     for (const p of document.querySelectorAll(".subpanel")) {
       p.classList.toggle("active", p.dataset.sub === b.dataset.sub);
     }
     if (b.dataset.sub === "sequence") drawTrack();
+  };
+  $("subtabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-sub]");
+    if (b) selectTab(b);
+  });
+  // WAI-ARIA tabs: arrow keys move between tabs, Home/End jump to the ends.
+  $("subtabs").addEventListener("keydown", (e) => {
+    const tabs = [...$("subtabs").children];
+    const i = tabs.indexOf(document.activeElement);
+    if (i < 0) return;
+    const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (j === undefined) return;
+    e.preventDefault();
+    const b = tabs[(j + tabs.length) % tabs.length];
+    selectTab(b);
+    b.focus();
   });
 
   $("restable").querySelector("thead").addEventListener("click", (e) => {
@@ -157,6 +183,8 @@ function applySavedSettings() {
 function syncRefineControls() {
   const method = $("refine-method").value;
   $("refine-params").hidden = method === "none";
+  // The section is collapsed by default; the badge says refinement is on without opening it.
+  $("refine-badge").hidden = method === "none";
   $("gumbel-params").hidden = method !== "gumbel";
   const arch = state.result?.arch || state.settings?.arch;
   const noContacts = state.result && !state.result.has_contacts;
@@ -211,11 +239,12 @@ function renderSetups() {
   sel.replaceChildren();
   const setups = state.meta?.setups || {};
   for (const [name, s] of Object.entries(setups)) {
-    sel.append(el("option", { value: name }, `${name} — ${s.label_names.join(" / ")}`));
+    sel.append(el("option", { value: name }, setupTitle(name, s)));
   }
   sel.value = state.settings?.setup || "protein_nucleic";
   renderLabels();
 }
+
 
 /** PR-AUC for a setup/arch/label, from MANIFEST metrics, used as an honesty cue. */
 function prAuc(setup, label) {
@@ -227,7 +256,8 @@ function prAuc(setup, label) {
 function renderLabels() {
   const setup = view.setup;
   const labels = state.meta?.setups?.[setup]?.label_names || [];
-  $("setup-hint").textContent = state.meta?.setups?.[setup]?.hint || "";
+  const s = state.meta?.setups?.[setup];
+  $("setup-hint").textContent = [s?.description, s?.hint].filter(Boolean).join(" ");
   renderScoreColumns(labels);
 
   const box = $("labels");
@@ -253,7 +283,9 @@ function renderLabels() {
 /** The PR-AUC chip; it describes the raw model, which matters once refined scores show. */
 function metricText(auc) {
   if (!auc) return "";
-  return `PR-AUC ${auc}${view.source === "raw" ? "" : " (raw model)"}`;
+  // "(raw)" rather than "(raw model)" so the chip fits beside the label in the rail;
+  // the chip's tooltip spells it out.
+  return `PR-AUC ${auc}${view.source === "raw" ? "" : " (raw)"}`;
 }
 
 /** One sortable score column per label of the selected task. The radio above
@@ -289,21 +321,71 @@ function updateThresholdHint() {
     `(${fmt.pct(n / Math.max(1, total), 0)}).`;
 }
 
-async function loadPdbId() {
-  const id = $("pdbid").value.trim();
-  if (!id) return;
-  await withStatus(`fetching ${id.toUpperCase()} from RCSB…`, async () => {
-    const info = await api.get(`/api/v1/structures/by-pdb-id/${encodeURIComponent(id)}`);
-    setStructure(info);
-  });
+/** An error next to the input that caused it, not in the status line far away. */
+function showInputError(message) {
+  $("input-error").hidden = !message;
+  $("input-error").textContent = message || "";
+  $("pdbid").toggleAttribute("aria-invalid", !!message);
 }
 
-async function loadUpload(e) {
-  const file = e.target.files?.[0];
+const errText = (err) => err.message || String(err);
+
+/** Run a structure load with the Load button and drop zone marked busy. */
+async function loading(label, fn) {
+  showInputError(null);
+  $("load-pdb").disabled = true;
+  $("dropzone").classList.add("busy");
+  showStatus(label, { busy: true });
+  try {
+    setStructure(await fn());
+    showStatus(null);
+  } catch (err) {
+    showStatus(null);
+    showInputError(errText(err));
+    console.error(err);
+  } finally {
+    $("load-pdb").disabled = false;
+    $("dropzone").classList.remove("busy");
+  }
+}
+
+async function loadPdbId() {
+  const id = $("pdbid").value.trim().toUpperCase();
+  $("pdbid").value = id;
+  if (!id) { showInputError("Enter a PDB ID, e.g. 1YCR."); $("pdbid").focus(); return; }
+  if (!/^[0-9][A-Z0-9]{3}$/.test(id)) {
+    showInputError("A PDB ID is 4 characters and starts with a digit, e.g. 1YCR.");
+    $("pdbid").focus();
+    return;
+  }
+  await loading(`Fetching ${id} from RCSB…`,
+    () => api.get(`/api/v1/structures/by-pdb-id/${encodeURIComponent(id)}`));
+}
+
+async function loadUpload(file) {
   if (!file) return;
-  await withStatus(`reading ${file.name}…`, async () => {
-    const info = await api.upload("/api/v1/structures", file);
-    setStructure(info);
+  const max = state.meta?.limits?.max_upload_bytes;
+  if (max && file.size > max) {
+    showInputError(`${file.name} is ${(file.size / 1048576).toFixed(1)} MB; the limit is ` +
+                   `${Math.round(max / 1048576)} MB.`);
+    return;
+  }
+  await loading(`Reading ${file.name}…`, () => api.upload("/api/v1/structures", file));
+  $("upload").value = "";   // so choosing the same file again still fires "change"
+}
+
+/** Drag a file onto the drop zone; clicking it still opens the file picker (its <label>). */
+function initDropzone() {
+  const zone = $("dropzone");
+  const on = (e) => { e.preventDefault(); zone.classList.add("drag"); };
+  const off = () => zone.classList.remove("drag");
+  zone.addEventListener("dragenter", on);
+  zone.addEventListener("dragover", on);
+  zone.addEventListener("dragleave", off);
+  zone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    off();
+    loadUpload(e.dataTransfer?.files?.[0]);
   });
 }
 
@@ -313,22 +395,50 @@ function setStructure(info) {
   sel.replaceChildren();
   for (const c of info.chains) {
     sel.append(el("option", { value: c.chain_id },
-      `${c.chain_id} — ${c.n_observed} of ${c.n_seqres} residues` +
+      `Chain ${c.chain_id} — ${c.n_observed} of ${c.n_seqres} residues` +
       (c.numbering_source === "observed" ? " (no SEQRES)" : "")));
   }
-  $("chain-field").hidden = false;
-  $("chain-hint").textContent =
-    `${info.chains.length} protein chain${info.chains.length === 1 ? "" : "s"} in ${info.source}.`;
-  $("run").disabled = false;
+  sel.disabled = false;
+  const n = info.chains.length;
+  $("loaded").hidden = false;
+  $("loaded-text").textContent = `${info.source} · ${n} protein chain${n === 1 ? "" : "s"}`;
   $("viewer-title").textContent = info.source;
   renderWarnings(info.warnings || []);
 }
 
 /* -------------------------------------------------------------- prediction */
 
+/* ---------------------------------------------------------------- welcome */
+
+/** Show the welcome panel (true) or the viewer and result panels (false). The
+ *  status line lives in whichever is on screen, so messages are never hidden. */
+export function showWelcome(on) {
+  $("predict-layout").classList.toggle("landing", on);
+  $("welcome-actions").hidden = !(on && state.jobId);
+  if (on) $("welcome-status-slot").append($("status"));
+  else {
+    $("viewer").before($("status"));
+    viewer.resize();
+    drawTrack();
+  }
+}
+
+export const welcomeShown = () => $("predict-layout").classList.contains("landing");
+
 async function runPrediction() {
+  // The button stays enabled so a press can say what is missing, instead of
+  // sitting greyed out with no reason given.
+  if (!state.structure) {
+    showInputError("Load a structure first: type a PDB ID or upload a file.");
+    $("pdbid").focus();
+    return;
+  }
   const chain = $("chain").value;
-  $("run").disabled = true;
+  showWelcome(false);
+  const run = $("run");
+  run.disabled = true;
+  run.classList.add("busy");
+  run.textContent = "Predicting…";
   try {
     await withStatus("queued…", async (setText) => {
       const job = await api.post("/api/v1/predict", {
@@ -363,23 +473,31 @@ async function runPrediction() {
       await onResult(result, setText);
     });
   } finally {
-    $("run").disabled = false;
+    run.disabled = false;
+    run.classList.remove("busy");
+    run.textContent = "Predict binding sites";
   }
 }
 
 async function onResult(result, setText = () => {}) {
   renderWarnings(result.warnings);
+  // The display controls only mean something once there are scores to display.
+  $("display-controls").hidden = false;
+  // …and the input steps shrink to make room for them (examples, drop-zone art and
+  // hints go; loading another structure still works from the same controls).
+  document.querySelector(".rail").classList.add("has-result");
   syncRefineControls();
-  $("viewer-title").textContent =
-    `${result.source} · chain ${result.chain_id} · ${result.arch}`;
+  const arch = state.meta?.arch_display?.[result.arch] || result.arch;
+  $("viewer-title").textContent = `${result.source} · chain ${result.chain_id} · ${arch}`;
   renderTable();
   drawTrack();
   renderDownloads();
   updateThresholdHint();
   $("seq-meta").textContent =
-    `${result.n_predicted} predicted · ${result.unpredicted.length} not predicted · ` +
-    `${result.sequence.length} in sequence · ${Object.entries(result.timings_ms)
-      .map(([k, v]) => `${k} ${v}ms`).join("  ")}`;
+    `${result.sequence.length} residues · ${result.n_predicted} predicted · ` +
+    `${result.unpredicted.length} not predicted (unobserved or buried)`;
+  $("seq-timings").textContent =
+    Object.entries(result.timings_ms).map(([k, v]) => `${k} ${v} ms`).join(" · ");
   // Last: the cheap panels should be on screen before the structure parses. The
   // prediction is done by now; say so, rather than leave the last model stage up.
   setText("prediction done — drawing the structure…");
@@ -600,23 +718,40 @@ function describeResidue(i) {
   if (!result) return;
   const r = byResi()[i];
   const aa = result.sequence[i - 1] ?? "?";
+  const box = $("seq-hover");
+  if (!r) {
+    box.replaceChildren(
+      el("div", { class: "readout-head" }, el("b", {}, `${aa}${i}`),
+         el("span", { class: "muted" }, "not predicted — unobserved in the structure, or buried")));
+    return;
+  }
   const setup = view.setup;
-  const scores = view.labels.map((name, k) => {
-    let t = `${name} ${fmt.n(r?.p[setup][k], 3)}`;
-    if (r?.pr) t += ` → ${fmt.n(r.pr[setup][k], 3)}`;
-    if (r?.psd) t += ` ± ${fmt.n(r.psd[setup][k], 3)}`;
-    return t;
-  }).join(" · ");
+  // One row per label: score (→ refined ± sd), with the label on display emphasised.
+  const rows = view.labels.map((name, k) => {
+    let t = fmt.n(r.p[setup][k], 3);
+    if (r.pr) t += ` → ${fmt.n(r.pr[setup][k], 3)}`;
+    if (r.psd) t += ` ± ${fmt.n(r.psd[setup][k], 3)}`;
+    const hit = decisionScore(r, setup, k) >= view.threshold;
+    return el("div", { class: `kv${k === view.label ? " current" : ""}` },
+      el("span", {}, name),
+      el("span", { class: "mono" }, t),
+      el("span", { class: `pill${hit ? " hit" : ""}`,
+                   title: `decision threshold ${view.threshold.toFixed(2)}` },
+         hit ? "above" : "below"));
+  });
   // Contacts with the score the colouring uses, strongest contact first.
   const map = byResi();
-  const contacts = (r?.nb || []).slice(0, 8).map((j) =>
+  const contacts = (r.nb || []).slice(0, 8).map((j) =>
     `${result.sequence[j - 1] ?? "?"}${j} ${fmt.n(decisionScore(map[j], setup, view.label), 2)}`);
-  $("seq-hover").textContent = r
-    ? `${aa}${i} (auth ${r.chain}/${r.auth}${r.icode}) · ${scores}` +
-      ` · SASA ${r.sas === null ? "—" : fmt.n(r.sas, 1)} Å²` +
-      (contacts.length ? ` · contacts: ${contacts.join(", ")}` +
-                         (r.nb.length > 8 ? ` +${r.nb.length - 8}` : "") : "")
-    : `${aa}${i} · not predicted (unobserved in the structure, or buried)`;
+  box.replaceChildren(
+    el("div", { class: "readout-head" },
+      el("b", {}, `${aa}${i}`),
+      el("span", { class: "muted" },
+         `auth ${r.chain}/${r.auth}${r.icode} · SASA ${r.sas === null ? "—" : fmt.n(r.sas, 1)} Å²`)),
+    ...rows,
+    contacts.length ? el("div", { class: "contacts" }, el("span", { class: "muted" }, "Contacts "),
+      contacts.join(", ") + (r.nb.length > 8 ? ` +${r.nb.length - 8}` : "")) : null,
+  );
 }
 
 /* ------------------------------------------------------------------ table */
@@ -695,12 +830,21 @@ function renderDownloads() {
   const source = view.source === "raw" ? "raw" : "refined";
   const q = `setup=${view.setup}&label=${view.label}&threshold=${view.threshold}` +
             `&source=${source}`;
+  const labelName = view.labels[view.label] || "";
   box.replaceChildren(
+    el("p", { class: "dl-context" },
+       `Files follow the current view: ${setupTitle(view.setup, state.meta?.setups?.[view.setup])}` +
+       ` · ${labelName} · threshold ${view.threshold.toFixed(2)} · ${source} scores.`),
+
+    el("h4", {}, "Share"),
     link(`/api/v1/artifacts/${job}/report.html?threshold=${view.threshold}&source=${source}`,
          "report.html",
-         "This page as one standalone file — Mol* included, opens anywhere, no server."),
+         "This page as one standalone file — Mol* included, opens anywhere, no server.",
+         "featured"),
     link(`/api/v1/artifacts/${job}/figure.png?${q}`, "figure.png",
          "The four-panel figure: two 3D views, top residues, score along the chain."),
+
+    el("h4", {}, "Data"),
     link(`/api/v1/artifacts/${job}/predictions.csv`, "predictions.csv",
          "Every residue, every label, every task" +
          (state.result?.refinement ? " — raw and refined columns." : ".")),
@@ -710,17 +854,19 @@ function renderDownloads() {
          "Structure with the current score in the B-factor column (−1.00 = not predicted)."),
     link(`/api/v1/artifacts/${job}/receptor.pdb`, "receptor.pdb",
          "The exact atoms the model saw, renumbered to SEQRES indices."),
-    link(`/api/v1/artifacts/${job}/session.pml?${q}`, "session.pml",
-         "PyMOL session: loads predictions.pdb, colours by score, shows the hits."),
-    link(`/api/v1/artifacts/${job}/session.cxc?${q}`, "session.cxc",
-         "The same session for ChimeraX."),
+
+    el("h4", {}, "Open in PyMOL or ChimeraX"),
+    el("div", { class: "dl-pair" },
+      link(`/api/v1/artifacts/${job}/session.pml?${q}`, "session.pml", "PyMOL session"),
+      link(`/api/v1/artifacts/${job}/session.cxc?${q}`, "session.cxc", "ChimeraX session")),
     el("button", { onclick: copyPymol }, "Copy PyMOL selection",
        el("span", { class: "sub" }, "select … chain X and resi 12+15+18 …")),
   );
 }
 
-function link(href, title, sub) {
-  return el("a", { href, download: "" }, title, el("span", { class: "sub" }, sub));
+function link(href, title, sub, cls = null) {
+  return el("a", { href, download: "", class: cls },
+    el("span", { class: "dl-name" }, title), el("span", { class: "sub" }, sub));
 }
 
 async function copyPymol() {

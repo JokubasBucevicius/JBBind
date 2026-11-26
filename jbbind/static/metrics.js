@@ -9,7 +9,7 @@
  * the relief rule applies and every chart here ships direct labels AND a table view.
  */
 
-import { api, archColor, cssVar, el, fmt, state } from "/static/app.js";
+import { api, archColor, cssVar, el, fmt, setupTitle, state } from "/static/app.js";
 
 const ARCH_ORDER = ["gnn_mlp", "joint", "mlp"];
 const ARCH_LABEL = { gnn_mlp: "GNN+MLP", joint: "Joint", mlp: "MLP" };
@@ -38,8 +38,7 @@ export async function onShow() {
   const sel = $("m-setup");
   sel.replaceChildren();
   for (const name of Object.keys(metrics.setups)) {
-    const labels = state.meta?.setups?.[name]?.label_names?.join(" / ") || "";
-    sel.append(el("option", { value: name }, `${name} — ${labels}`));
+    sel.append(el("option", { value: name }, setupTitle(name, state.meta?.setups?.[name])));
   }
   sel.value = state.settings?.setup || Object.keys(metrics.setups)[0];
   render();

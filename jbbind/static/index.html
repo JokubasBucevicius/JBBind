@@ -18,64 +18,128 @@
 </head>
 <body>
 
+<!-- The JBBind mark, drawn once and reused by the top bar and the welcome panel.
+     A protein (pale spheres) with its binding site (dark spheres) facing a bound
+     nucleic-acid strand (red). Colours are --logo-* tokens, so it follows the theme. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="jbb-mark" viewBox="0 0 48 48">
+    <g stroke="var(--surface-0)" stroke-width="1.2">
+      <circle cx="13" cy="14" r="7"   fill="var(--logo-body-2)"/>
+      <circle cx="11" cy="33" r="7.5" fill="var(--logo-body-2)"/>
+      <circle cx="21" cy="24" r="10"  fill="var(--logo-body)"/>
+      <circle cx="25" cy="11" r="6"   fill="var(--logo-body)"/>
+      <circle cx="24" cy="38" r="6"   fill="var(--logo-body)"/>
+      <circle cx="31" cy="17" r="4.6" fill="var(--logo-site)"/>
+      <circle cx="33" cy="26" r="5"   fill="var(--logo-site)"/>
+      <circle cx="31" cy="34.5" r="4.2" fill="var(--logo-site)"/>
+    </g>
+    <path d="M41 7 C 47.5 17, 47.5 31, 41 41" fill="none" stroke="var(--logo-partner)"
+          stroke-width="3.2" stroke-linecap="round"/>
+    <g stroke="var(--logo-partner)" stroke-width="2" stroke-linecap="round">
+      <line x1="40.8" y1="15" x2="38.6" y2="16.4"/>
+      <line x1="42.6" y1="24" x2="39.9" y2="24"/>
+      <line x1="40.8" y1="33" x2="38.6" y2="31.6"/>
+    </g>
+  </symbol>
+</svg>
+
 <header class="topbar">
-  <div class="brand">JB<span>Bind</span></div>
+  <button class="brand" id="brand" title="About JBBind">
+    <svg class="mark" aria-hidden="true"><use href="#jbb-mark"/></svg>
+    <span class="word">JB<span>Bind</span></span>
+  </button>
   <nav class="tabs" id="nav">
     <button data-page="predict" aria-current="page">Predict</button>
     <button data-page="metrics">Metrics</button>
     <button data-page="settings">Settings</button>
   </nav>
   <div class="spacer"></div>
-  <select class="theme" id="theme" aria-label="Colour theme">
-    <option value="system">System theme</option>
-    <option value="light">Light</option>
-    <option value="dark">Dark</option>
-  </select>
-  <div class="device" id="device-badge">…</div>
+  <div class="device" id="device-badge" title="Device the models run on">…</div>
+  <!-- Cycles system → light → dark; app.js swaps the icon and the label. -->
+  <button class="icon-btn" id="theme" type="button" aria-label="Colour theme: system">
+    <svg viewBox="0 0 24 24" aria-hidden="true" data-icon="system"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+    <svg viewBox="0 0 24 24" aria-hidden="true" data-icon="light"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    <svg viewBox="0 0 24 24" aria-hidden="true" data-icon="dark"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+  </button>
 </header>
 
 <!-- ==================================================== PREDICT ========= -->
 <main class="page active" id="page-predict">
-  <div class="predict-layout">
+  <!-- Until the first prediction is submitted the welcome panel takes the place of
+       the viewer and the result panels; the input rail stays, so the first job is
+       submitted from the welcome screen itself. -->
+  <div class="predict-layout landing" id="predict-layout">
 
     <!-- left rail -->
-    <section class="panel">
+    <!-- Input rail: three numbered steps, then Predict. The display controls below
+         stay hidden until there is a result for them to act on. -->
+    <section class="panel rail">
       <h2>Input</h2>
       <div class="panel-body">
-        <div class="field">
-          <label for="pdbid">PDB ID</label>
-          <div class="row">
-            <input type="text" id="pdbid" placeholder="e.g. 1ycr" maxlength="4" spellcheck="false">
-            <button class="secondary" id="load-pdb" style="flex:0 0 auto">Load</button>
+        <div class="step" id="step-structure">
+          <div class="step-title"><span class="step-n" aria-hidden="true">1</span>Structure</div>
+          <div class="field">
+            <label for="pdbid">PDB ID</label>
+            <div class="row">
+              <input type="text" id="pdbid" placeholder="e.g. 1YCR" maxlength="4"
+                     spellcheck="false" autocomplete="off" autocapitalize="characters"
+                     aria-describedby="input-error">
+              <button class="secondary" id="load-pdb" style="flex:0 0 auto">Load</button>
+            </div>
+            <div class="examples" id="examples">
+              <span class="muted">Try:</span>
+              <button type="button" data-pdb="1YCR" title="MDM2 bound to a p53 peptide (protein–protein)">1YCR</button>
+              <button type="button" data-pdb="3HDD" title="Engrailed homeodomain bound to DNA">3HDD</button>
+              <button type="button" data-pdb="1URN" title="U1A spliceosomal protein bound to RNA">1URN</button>
+            </div>
           </div>
-          <div class="hint">Fetched from RCSB as the asymmetric unit.</div>
+
+          <div class="or" aria-hidden="true"><span>or</span></div>
+
+          <!-- The file input stays in the tab order (visually hidden); the drop zone is
+               its label, so a click, Enter/Space or a drag all reach it. -->
+          <input type="file" id="upload" class="visually-hidden"
+                 accept=".pdb,.cif,.ent,.gz,.mmcif">
+          <label for="upload" class="dropzone" id="dropzone">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+            <span><b>Upload a structure</b> or drop it here</span>
+            <span class="hint">PDB or mmCIF, optionally gzipped</span>
+          </label>
+
+          <div class="inline-error" id="input-error" role="alert" hidden></div>
+          <div class="loaded" id="loaded" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>
+            <span id="loaded-text"></span>
+          </div>
         </div>
+
+        <div class="step" id="step-chain">
+          <div class="step-title"><span class="step-n" aria-hidden="true">2</span>Chain</div>
+          <div class="field">
+            <label for="chain" class="visually-hidden">Chain</label>
+            <select id="chain" disabled><option>Load a structure first</option></select>
+          </div>
+        </div>
+
+        <div class="step" id="step-task">
+          <div class="step-title"><span class="step-n" aria-hidden="true">3</span>What to predict</div>
+          <div class="field">
+            <label for="setup" class="visually-hidden">Prediction task</label>
+            <select id="setup"></select>
+            <div class="hint" id="setup-hint"></div>
+          </div>
+        </div>
+
+        <button class="primary" id="run">Predict binding sites</button>
+        <div class="hint run-hint" id="run-hint">Every task is scored in one run; you can switch
+          between them afterwards without predicting again.</div>
+
+        <div id="display-controls" hidden>
+        <h3 class="rail-section">Display</h3>
 
         <div class="field">
-          <label for="upload">…or upload a structure</label>
-          <input type="file" id="upload" accept=".pdb,.cif,.ent,.gz,.mmcif">
-          <div class="hint">PDB or mmCIF, optionally gzipped.</div>
-        </div>
-
-        <div class="field" id="chain-field" hidden>
-          <label for="chain">Chain</label>
-          <select id="chain"></select>
-          <div class="hint" id="chain-hint"></div>
-        </div>
-
-        <button class="primary" id="run" disabled>Predict</button>
-
-        <hr style="border:none;border-top:1px solid var(--border);margin:18px 0">
-
-        <div class="field">
-          <label for="setup">Prediction task</label>
-          <select id="setup"></select>
-          <div class="hint" id="setup-hint"></div>
-        </div>
-
-        <div class="field">
-          <label>Label to display</label>
-          <div class="radio-list" id="labels"></div>
+          <label id="labels-title">Colour by</label>
+          <div class="radio-list" id="labels" role="radiogroup" aria-labelledby="labels-title"></div>
         </div>
 
         <div class="field">
@@ -93,15 +157,15 @@
         </div>
 
         <div class="field">
-          <label style="display:flex;align-items:center;gap:8px;font-weight:400">
-            <input type="checkbox" id="show-surface" style="width:auto"> Show molecular surface
+          <label class="check">
+            <input type="checkbox" id="show-surface"> Show molecular surface
           </label>
         </div>
 
-        <hr style="border:none;border-top:1px solid var(--border);margin:18px 0">
-
+        <details class="advanced" id="advanced">
+        <summary>Neighbourhood refinement <span class="badge" id="refine-badge" hidden>on</span></summary>
         <div class="field">
-          <label for="refine-method">Neighbourhood refinement</label>
+          <label for="refine-method">Method</label>
           <select id="refine-method">
             <option value="none">Off — raw model scores</option>
             <option value="bayes">Bayesian log-odds pooling</option>
@@ -130,13 +194,75 @@
             </select>
           </div>
         </div>
+        </details>
+        </div><!-- /display-controls -->
       </div>
     </section>
 
+    <!-- welcome (shown until a job is submitted; the brand button brings it back) -->
+    <section class="panel welcome" id="welcome">
+      <div class="welcome-body">
+        <div class="welcome-head">
+          <div class="logo-lockup">
+            <svg class="mark" aria-hidden="true"><use href="#jbb-mark"/></svg>
+            <span class="word">JB<span>Bind</span></span>
+          </div>
+          <a class="affiliation" href="https://www.gmc.vu.lt/en/department-of-bioinformatics/"
+             target="_blank" rel="noopener">
+            Vilnius University<br>Institute of Biotechnology<br>Department of Bioinformatics
+          </a>
+        </div>
+
+        <h1>Welcome to JBBind — a web server for predicting protein binding sites from 3D structure</h1>
+
+        <div id="welcome-status-slot"></div>
+
+        <p>Using JBBind you can:</p>
+        <ul>
+          <li>Score every solvent-accessible residue of a protein chain for binding to
+              another protein or to a nucleic acid;</li>
+          <li>Choose the prediction task: protein or nucleic-acid binding, both at once,
+              homo- vs. hetero-protein binding, or DNA vs. RNA binding;</li>
+          <li>Inspect the scores on the structure in Mol*, along the sequence, and residue
+              by residue, and refine them with the structural neighbourhood;</li>
+          <li>Download the scores (CSV, PDB with scores as B-factors), PyMOL and ChimeraX
+              sessions, a figure and a standalone HTML report.</li>
+        </ul>
+
+        <p class="start-hint"><span class="arrow" aria-hidden="true">←</span> To start, enter a PDB ID or upload
+          a structure in the <b>Input</b> panel, choose a chain and press <b>Predict</b>.</p>
+
+        <p class="welcome-actions" id="welcome-actions" hidden>
+          <button class="secondary" id="back-to-results">Back to results</button>
+        </p>
+
+        <h2>Citation</h2>
+        <p>If you find JBBind useful, please cite the following article:</p>
+        <!-- TODO: replace with the published reference once the article is out. -->
+        <ul class="cite">
+          <li><span class="placeholder">Authors</span>. <span class="placeholder">Article
+              title</span>. <i class="placeholder">Journal</i>, <b>2026</b>, DOI:
+              <span class="placeholder">to be assigned</span>. <span class="muted">(manuscript
+              in preparation)</span></li>
+        </ul>
+        <p class="muted small">JBBind computes structural features with Voronota and sequence
+          embeddings with ESM-2, and draws structures with Mol*; please also cite
+          Olechnovič &amp; Venclovas, <i>J Comput Chem</i> 2014; Lin et al., <i>Science</i> 2023;
+          Sehnal et al., <i>Nucleic Acids Res</i> 2021.</p>
+      </div>
+      <footer class="welcome-foot">
+        JBBind was developed at the
+        <a href="https://www.gmc.vu.lt/en/department-of-bioinformatics/" target="_blank"
+           rel="noopener">Department of Bioinformatics, Institute of Biotechnology, Vilnius University</a>.
+        Training data derived from <a href="https://bioinformatics.lt/ppi3d/" target="_blank"
+           rel="noopener">PPI3D</a>.
+      </footer>
+    </section>
+
     <!-- viewer -->
-    <section class="panel">
+    <section class="panel results-only">
       <h2 id="viewer-title">Structure</h2>
-      <div class="status" id="status" hidden><span class="spinner"></span><span id="status-text"></span></div>
+      <div class="status" id="status" role="status" aria-live="polite" hidden><span class="spinner"></span><span id="status-text"></span></div>
       <div id="viewer"></div>
       <div class="legend">
         <span id="ramp-label"></span>
@@ -148,35 +274,37 @@
     </section>
 
     <!-- right panel -->
-    <section class="panel">
-      <div class="subtabs" id="subtabs">
-        <button data-sub="sequence" aria-selected="true">Sequence</button>
-        <button data-sub="table" aria-selected="false">Residues</button>
-        <button data-sub="downloads" aria-selected="false">Download</button>
+    <section class="panel results-only">
+      <div class="subtabs" id="subtabs" role="tablist" aria-label="Results">
+        <button role="tab" id="tab-sequence" data-sub="sequence" aria-controls="sub-sequence" aria-selected="true">Sequence</button>
+        <button role="tab" id="tab-table" data-sub="table" aria-controls="sub-table" aria-selected="false" tabindex="-1">Residues</button>
+        <button role="tab" id="tab-downloads" data-sub="downloads" aria-controls="sub-downloads" aria-selected="false" tabindex="-1">Download</button>
       </div>
 
-      <div class="subpanel active" data-sub="sequence">
-        <div id="warnings" style="padding:12px 12px 0"></div>
+      <div class="subpanel active" data-sub="sequence" id="sub-sequence" role="tabpanel" aria-labelledby="tab-sequence">
+        <div id="warnings" class="warnings"></div>
         <div class="seq-meta" id="seq-meta">No prediction yet.</div>
-        <canvas id="seqtrack" height="86"></canvas>
-        <div style="padding:10px 12px;font-size:12px;color:var(--text-muted)" id="seq-hover">
-          Hover the track to inspect a residue; click to focus it in the viewer.
+        <canvas id="seqtrack" height="86" aria-label="Score along the sequence"></canvas>
+        <div class="readout" id="seq-hover">
+          <p class="muted">Hover the track or the structure to inspect a residue; click to
+            focus it in the viewer.</p>
         </div>
+        <details class="timings"><summary>Run details</summary><div id="seq-timings" class="mono"></div></details>
       </div>
 
-      <div class="subpanel" data-sub="table">
+      <div class="subpanel" data-sub="table" id="sub-table" role="tabpanel" aria-labelledby="tab-table">
         <table class="residues" id="restable">
           <thead><tr>
-            <th data-sort="i">#</th>
-            <th data-sort="auth">auth</th>
-            <th data-sort="aa">aa</th>
-            <th data-sort="sas">SASA</th>
+            <th data-sort="i" title="SEQRES index">#</th>
+            <th data-sort="auth" title="Author residue number from the file">Auth</th>
+            <th data-sort="aa" title="Amino acid">AA</th>
+            <th data-sort="sas" title="Solvent-accessible surface area, Å²">SASA</th>
           </tr></thead>
           <tbody></tbody>
         </table>
       </div>
 
-      <div class="subpanel" data-sub="downloads">
+      <div class="subpanel" data-sub="downloads" id="sub-downloads" role="tabpanel" aria-labelledby="tab-downloads">
         <div class="downloads" id="downloads">
           <p class="muted" style="margin:0;font-size:12.5px">Run a prediction first.</p>
         </div>
