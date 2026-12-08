@@ -61,6 +61,17 @@ export function labelKind(setup, index) {
   return state.meta?.setups?.[setup]?.label_kinds?.[index] || "protein";
 }
 
+/** A plain-language name for a task; the internal key stays in the option's value. */
+const SETUP_TITLES = {
+  protein_nucleic: "Protein or nucleic-acid binding",
+  homo_hetero: "Homo- vs. hetero-protein binding",
+  protein: "Protein binding",
+  dna_rna: "DNA vs. RNA binding",
+  nucleic: "Nucleic-acid binding",
+};
+export const setupTitle = (name, s) =>
+  SETUP_TITLES[name] || `${(s?.label_names || [name]).join(" / ")} binding`;
+
 export function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
@@ -172,10 +183,28 @@ function applyTheme(choice) {
   window.dispatchEvent(new Event("themechange"));
 }
 
+const THEME_ORDER = ["system", "light", "dark"];
+
+/** Show the icon for the current choice and say, in the label, what a press does. */
+function syncThemeButton(btn, choice) {
+  for (const svg of btn.querySelectorAll("svg[data-icon]")) {
+    svg.style.display = svg.dataset.icon === choice ? "" : "none";
+  }
+  const next = THEME_ORDER[(THEME_ORDER.indexOf(choice) + 1) % THEME_ORDER.length];
+  btn.setAttribute("aria-label", `Colour theme: ${choice}. Switch to ${next}.`);
+  btn.title = `Theme: ${choice} (click for ${next})`;
+}
+
 function initTheme() {
-  const sel = document.getElementById("theme");
-  sel.value = storedTheme();
-  sel.addEventListener("change", () => applyTheme(sel.value));
+  const btn = document.getElementById("theme");
+  // Held here, not re-read from storage, so the button still cycles when storage is blocked.
+  let current = storedTheme();
+  syncThemeButton(btn, current);
+  btn.addEventListener("click", () => {
+    current = THEME_ORDER[(THEME_ORDER.indexOf(current) + 1) % THEME_ORDER.length];
+    applyTheme(current);
+    syncThemeButton(btn, current);
+  });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
     if (storedTheme() === "system") window.dispatchEvent(new Event("themechange"));
   });
@@ -214,7 +243,7 @@ async function boot() {
     state.meta = meta;
     state.models = models.models;
     state.settings = settings.settings;
-    document.getElementById("device-badge").textContent = meta.device;
+    document.getElementById("device-badge").textContent = String(meta.device).toUpperCase();
   } catch (err) {
     document.getElementById("device-badge").textContent = "offline";
     console.error("failed to load app metadata", err);
@@ -225,6 +254,12 @@ async function boot() {
     import("/static/metrics.js"),
     import("/static/settings.js"),
   ]);
+  // The logo returns to the welcome panel; pressed again after a job, back to results.
+  document.getElementById("brand").addEventListener("click", () => {
+    const onPredict = document.getElementById("page-predict").classList.contains("active");
+    show("predict");
+    predict.showWelcome(onPredict && state.jobId ? !predict.welcomeShown() : true);
+  });
   registerPage("predict", predict);
   registerPage("metrics", metrics);
   registerPage("settings", settingsPage);

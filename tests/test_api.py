@@ -7,6 +7,7 @@ mapping, artifact rendering, and settings validation.
 
 from __future__ import annotations
 
+import re
 import json
 from pathlib import Path
 
@@ -306,7 +307,7 @@ ROOT = Path(__file__).parents[1]
 def test_residue_table_has_no_hardcoded_score_column(page):
     html = (ROOT / page).read_text()
     assert 'data-sort="p"' not in html
-    assert '<th data-sort="sas">SASA</th>' in html
+    assert re.search(r'<th data-sort="sas"[^>]*>SASA</th>', html)
 
 
 @pytest.mark.parametrize("script", ["jbbind/static/predict.js", "jbbind/report_template.html"])
@@ -409,8 +410,10 @@ def test_hidden_really_hides():
 
 def test_theme_picker_offers_light_dark_and_system():
     html = (ROOT / "jbbind/static/index.html").read_text()
+    # One button cycles the three choices; each has its own icon.
     for value in ("system", "light", "dark"):
-        assert f'<option value="{value}">' in html
+        assert f'data-icon="{value}"' in html
+    assert 'THEME_ORDER = ["system", "light", "dark"]' in (ROOT / "jbbind/static/app.js").read_text()
     # Applied before the stylesheet, so a dark choice does not flash light first.
     assert html.index('localStorage.getItem("jbbind-theme")') < html.index("style.css")
     app = (ROOT / "jbbind/static/app.js").read_text()

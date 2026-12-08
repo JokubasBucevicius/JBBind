@@ -1,6 +1,6 @@
 /* Settings page — server-persisted defaults shared by the UI and the CLI. */
 
-import { api, archColor, el, fmt, state } from "/static/app.js";
+import { api, archColor, el, fmt, setupTitle, state } from "/static/app.js";
 
 const ARCH_ORDER = ["gnn_mlp", "joint", "mlp"];
 let caches = [];
@@ -67,7 +67,7 @@ function render() {
 
       row("Default task", "Which label setup the Predict page opens with.",
         select(Object.keys(setups).map((k) => [k,
-          `${k} — ${setups[k].label_names.join(" / ")}`]), s.setup,
+          setupTitle(k, setups[k])]), s.setup,
           (v) => { dirty.setup = v; markDirty(); })),
     ),
 
